@@ -58,6 +58,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +81,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var sheet by remember { mutableStateOf(Sheet.None) }
     var locked by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
 
     BackHandler(enabled = !locked) { onClose() }
     BackHandler(enabled = locked) { /* pocket lock: ignore back */ }
@@ -91,6 +93,17 @@ fun NowPlayingScreen(onClose: () -> Unit) {
             // Swallow touches so the library underneath can't be tapped.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
+        // Custom theme: the user's own photo behind the player.
+        val photo = if (TxSettings.theme == Themes.CUSTOM) TxSettings.customPhoto else null
+        if (photo != null) {
+            val bmp = remember(photo) { android.graphics.BitmapFactory.decodeFile(photo)?.asImageBitmap() }
+            if (bmp != null) {
+                androidx.compose.foundation.Image(
+                    bmp, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(), alpha = 0.35f,
+                )
+            }
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -119,14 +132,11 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 val side = if (maxWidth < maxHeight) maxWidth else maxHeight
-                if (song != null) {
+                if (song != null && showLyrics) {
+                    LyricsView(song, Modifier.fillMaxSize())
+                } else if (song != null) {
                     Box(
-                        Modifier.shadow(
-                            elevation = 40.dp,
-                            shape = RoundedCornerShape(28.dp),
-                            ambientColor = Tx.Cyan,
-                            spotColor = Tx.Cyan,
-                        )
+                        Modifier.glow(40.dp, RoundedCornerShape(28.dp))
                     ) {
                         AlbumArt(song, side, 28.dp, big = true)
                     }
@@ -195,7 +205,10 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { PlayerController.toggleShuffle() }, modifier = Modifier.size(48.dp)) {
+                val longFile = (song?.durationMs ?: 0L) >= 20 * 60_000L
+                if (longFile) {
+                    SkipText("−15") { PlayerController.seekBy(-15_000) }
+                } else IconButton(onClick = { PlayerController.toggleShuffle() }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         TxIcons.Shuffle, if (PlayerController.shuffle) "Shuffle on" else "Shuffle off",
                         tint = if (PlayerController.shuffle) Tx.Cyan else Tx.Muted,
@@ -208,7 +221,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     onClick = { PlayerController.togglePlay() },
                     modifier = Modifier
                         .size(80.dp)
-                        .shadow(24.dp, CircleShape, ambientColor = Tx.Cyan, spotColor = Tx.Cyan)
+                        .glow(24.dp, CircleShape)
                         .background(Tx.Cyan, CircleShape),
                 ) {
                     Icon(
@@ -221,7 +234,9 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     Icon(TxIcons.Next, "Next", tint = Tx.Text, modifier = Modifier.size(34.dp))
                 }
                 val repeat = PlayerController.repeatMode
-                IconButton(onClick = { PlayerController.cycleRepeat() }, modifier = Modifier.size(48.dp)) {
+                if (longFile) {
+                    SkipText("+15") { PlayerController.seekBy(15_000) }
+                } else IconButton(onClick = { PlayerController.cycleRepeat() }, modifier = Modifier.size(48.dp)) {
                     Icon(
                         if (repeat == Player.REPEAT_MODE_ONE) TxIcons.RepeatOne else TxIcons.Repeat,
                         when (repeat) {
@@ -246,6 +261,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
+                ToolButton(TxIcons.Edit, "Lyrics", highlighted = showLyrics) { showLyrics = !showLyrics }
                 ToolButton(TxIcons.Queue, "Queue") { sheet = Sheet.Queue }
                 ToolButton(
                     TxIcons.Speed,
@@ -258,7 +274,6 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     if (SleepTimer.active) "On" else "Sleep",
                     highlighted = SleepTimer.active,
                 ) { sheet = Sheet.Sleep }
-                ToolButton(TxIcons.Sliders, "EQ", highlighted = TxSettings.eqOn) { Nav.goTab(3) }
                 ToolButton(TxIcons.Lock, "Lock") { locked = true }
             }
         }
@@ -509,6 +524,18 @@ private fun SpeedSheet(onDismiss: () -> Unit) {
 @Composable
 private fun SettingsSheet(onDismiss: () -> Unit) {
     TxSheet(onDismiss) {
+        SheetTitle("More for this song")
+        val song = PlayerController.current
+        if (song != null) {
+            ActionRow(TxIcons.Person, "Videoke mode") { onDismiss(); Nav.push(Route.Videoke) }
+            ActionRow(TxIcons.Speed, "Driving mode") { onDismiss(); Nav.push(Route.Driving) }
+            ActionRow(TxIcons.Sliders, "Equalizer") { onDismiss(); Nav.goTab(3) }
+            if (Library.byKey(song.key) != null) {
+                ActionRow(TxIcons.Photo, "Make story clip") { onDismiss(); Nav.push(Route.Clip(song.key)) }
+                ActionRow(TxIcons.Plus, "Add to playlist") { onDismiss(); Nav.addToPlaylist = listOf(song) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         SheetTitle("Player settings")
         SettingRow(
             "Visualizer",
@@ -628,4 +655,15 @@ private fun SmallChip(icon: ImageVector, text: String, onClick: () -> Unit) {
         Spacer(Modifier.width(6.dp))
         Text(text, color = Tx.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun SkipText(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Tx.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
 }

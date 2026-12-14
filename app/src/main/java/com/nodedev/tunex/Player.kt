@@ -76,6 +76,24 @@ object TxSettings {
     /** 0..1000 */
     var bass by mutableIntStateOf(0)
         private set
+    var theme by mutableStateOf("Neon Blue")
+        private set
+    var customAccent by mutableIntStateOf(0xFF19C3FF.toInt())
+        private set
+    var customBackground by mutableStateOf("Black")
+        private set
+    var customPhoto by mutableStateOf<String?>(null)
+        private set
+    var glow by mutableStateOf(true)
+        private set
+    var bubble by mutableStateOf(false)
+        private set
+    var carAuto by mutableStateOf(true)
+        private set
+    var vocalReduce by mutableFloatStateOf(0f)
+        private set
+    var lyricsFolder by mutableStateOf<String?>(null)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -88,6 +106,59 @@ object TxSettings {
         eqPreset = p.getString("eq_preset", "Normal") ?: "Normal"
         eqBands = (p.getString("eq_bands", "") ?: "").split(",").mapNotNull { it.toFloatOrNull() }
         bass = p.getInt("bass", 0)
+        theme = p.getString("theme", "Neon Blue") ?: "Neon Blue"
+        customAccent = p.getInt("custom_accent", 0xFF19C3FF.toInt())
+        customBackground = p.getString("custom_bg", "Black") ?: "Black"
+        customPhoto = p.getString("custom_photo", null)
+        glow = p.getBoolean("glow", true)
+        bubble = p.getBoolean("bubble", false)
+        carAuto = p.getBoolean("car_auto", true)
+        lyricsFolder = p.getString("lyrics_folder", null)
+    }
+
+    fun changeLyricsFolder(uri: String?) {
+        lyricsFolder = uri
+        prefs?.edit()?.putString("lyrics_folder", uri)?.apply()
+        Lyrics.version++
+    }
+
+    fun changeTheme(name: String) {
+        theme = name
+        prefs?.edit()?.putString("theme", name)?.apply()
+    }
+
+    fun changeCustom(accent: Int = customAccent, background: String = customBackground, photo: String? = customPhoto) {
+        customAccent = accent
+        customBackground = background
+        customPhoto = photo
+        theme = Themes.CUSTOM
+        prefs?.edit()
+            ?.putInt("custom_accent", accent)
+            ?.putString("custom_bg", background)
+            ?.putString("custom_photo", photo)
+            ?.putString("theme", Themes.CUSTOM)
+            ?.apply()
+    }
+
+    fun changeGlow(on: Boolean) {
+        glow = on
+        prefs?.edit()?.putBoolean("glow", on)?.apply()
+    }
+
+    fun changeBubble(on: Boolean) {
+        bubble = on
+        prefs?.edit()?.putBoolean("bubble", on)?.apply()
+    }
+
+    fun changeCarAuto(on: Boolean) {
+        carAuto = on
+        prefs?.edit()?.putBoolean("car_auto", on)?.apply()
+    }
+
+    /** Videoke vocal reducer strength 0..1 (not saved). */
+    fun changeVocalReduce(v: Float) {
+        vocalReduce = v.coerceIn(0f, 1f)
+        VocalReducer.strength = vocalReduce
     }
 
     fun changeEq(on: Boolean = eqOn, preset: String = eqPreset, bands: List<Float> = eqBands) {
@@ -153,6 +224,8 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var resumeOnReconnect = false
     private var deviceCallback: AudioDeviceCallback? = null
+    private var bubble: Bubble? = null
+    private var fadeInVolume = 1f
 
     override fun onCreate() {
         super.onCreate()
@@ -181,7 +254,19 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.let { Store.recordPlay(it) }
+                val key = mediaItem?.mediaId ?: return
+                Store.recordPlay(key)
+                // Audiobook mode: long files continue where you stopped.
+                val resume = Store.resumePos[key]
+                if (resume != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                    player.seekTo(resume)
+                }
+                saveQueue(player)
+            }
+
+            override fun onEvents(p: Player, events: Player.Events) {
+                WidgetState.update(this@PlaybackService, p)
+                bubble?.refresh()
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -200,6 +285,8 @@ class PlaybackService : MediaSessionService() {
         AudioFx.attach(player.audioSessionId)
         SleepTimer.exo = player
         ticker.postDelayed(tick, TICK_MS)
+        bubble = Bubble(this, player)
+        AppVisibility.listener = { Handler(Looper.getMainLooper()).post { bubble?.refresh() } }
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -220,6 +307,19 @@ class PlaybackService : MediaSessionService() {
                     Futures.immediateFuture(
                         mediaItems.map { it.buildUpon().setUri(it.mediaId).build() }.toMutableList()
                     )
+
+                // Android's media controls (after a restart) can continue the last queue.
+                override fun onPlaybackResumption(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val items = restoreItems()
+                    return Futures.immediateFuture(
+                        MediaSession.MediaItemsWithStartPosition(
+                            items, Store.lastIndex.coerceIn(0, maxOf(0, items.size - 1)), Store.lastPosition,
+                        )
+                    )
+                }
             })
             .build()
 
@@ -228,14 +328,30 @@ class PlaybackService : MediaSessionService() {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    val car = addedDevices.firstOrNull {
+                        it.isSink && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.productName?.toString() in Store.cars
+                    }
+                    if (car != null && TxSettings.carAuto) {
+                        CarState.connected = true
+                        CarState.openDriving = true
+                        session?.player?.let { p -> if (restoreQueueIfEmpty(p)) p.play() }
+                        return
+                    }
                     if (!resumeOnReconnect || !TxSettings.autoResume) return
                     if (addedDevices.any { it.isSink && isHeadphones(it.type) }) {
                         resumeOnReconnect = false
                         session?.player?.play()
                     }
                 }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                    if (removedDevices.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.productName?.toString() in Store.cars }) {
+                        CarState.connected = false
+                    }
+                }
             }
             am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+            // (cars that leave: handled below)
             deviceCallback = cb
         }
     }
@@ -246,10 +362,82 @@ class PlaybackService : MediaSessionService() {
         override fun run() {
             val p = session?.player
             if (p != null && p.isPlaying) {
-                p.currentMediaItem?.mediaId?.let { Store.addListen(it, TICK_MS) }
+                p.currentMediaItem?.mediaId?.let { key ->
+                    Store.addListen(key, TICK_MS)
+                    rememberLongFilePosition(p, key)
+                }
+                saveQueue(p)
             }
             ticker.postDelayed(this, TICK_MS)
         }
+    }
+
+    private fun rememberLongFilePosition(p: Player, key: String) {
+        val d = p.duration
+        if (d == C.TIME_UNSET || d < 20 * 60_000L) return
+        val pos = p.currentPosition
+        Store.setResume(key, if (pos > d - 30_000L) null else pos)
+    }
+
+    private fun saveQueue(p: Player) {
+        if (p.mediaItemCount == 0) return
+        val keys = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
+        Store.saveQueue(keys, p.currentMediaItemIndex, p.currentPosition)
+    }
+
+    /** The last queue as playable items (used after a restart). */
+    private fun restoreItems(): List<MediaItem> {
+        val known = Library.raw?.associateBy { it.key } ?: emptyMap()
+        return Store.lastQueue.map { key ->
+            known[key]?.toMediaItem() ?: MediaItem.Builder().setMediaId(key).setUri(key)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle("TUNEX").build()).build()
+        }
+    }
+
+    private fun restoreQueueIfEmpty(p: Player): Boolean {
+        if (p.mediaItemCount > 0) return true
+        val items = restoreItems()
+        if (items.isEmpty()) return false
+        p.setMediaItems(items, Store.lastIndex.coerceIn(0, items.size - 1), Store.lastPosition)
+        p.prepare()
+        return true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val p = session?.player
+        if (p != null && intent?.action == AlarmScheduler.ACTION_PLAY_ALARM) {
+            startAlarm(p, intent.getStringExtra("song"))
+            return START_NOT_STICKY
+        }
+        if (p != null && intent?.action == Intent.ACTION_MEDIA_BUTTON && p.mediaItemCount == 0) {
+            // Widget / headset button with nothing loaded: continue the last queue.
+            if (restoreQueueIfEmpty(p)) p.play()
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /** Wake up to music: start quietly and fade in over 45 seconds. */
+    private fun startAlarm(p: Player, songKey: String?) {
+        val song = songKey?.takeIf { it.isNotBlank() }
+        if (song != null) {
+            val known = Library.raw?.firstOrNull { it.key == song }
+            p.setMediaItems(listOf(known?.toMediaItem() ?: MediaItem.Builder().setMediaId(song).setUri(song).build()))
+            p.prepare()
+        } else if (!restoreQueueIfEmpty(p)) {
+            return
+        }
+        p.repeatMode = Player.REPEAT_MODE_ALL
+        p.volume = 0.05f
+        p.play()
+        fadeInVolume = 0.05f
+        val fade = object : Runnable {
+            override fun run() {
+                fadeInVolume = (fadeInVolume + 0.02f).coerceAtMost(1f)
+                p.volume = fadeInVolume
+                if (fadeInVolume < 1f) ticker.postDelayed(this, 900)
+            }
+        }
+        ticker.postDelayed(fade, 900)
     }
 
     private fun isHeadphones(type: Int): Boolean {
@@ -272,6 +460,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        session?.player?.let { saveQueue(it) }
+        bubble?.hide()
+        bubble = null
+        AppVisibility.listener = null
         ticker.removeCallbacks(tick)
         SleepTimer.cancel()
         SleepTimer.exo = null
@@ -320,7 +512,7 @@ class TunexRenderersFactory(context: Context) : DefaultRenderersFactory(context)
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink =
         DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(TeeAudioProcessor(VisualizerData)))
+            .setAudioProcessors(arrayOf(VocalReducer(), TeeAudioProcessor(VisualizerData)))
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .build()
@@ -780,6 +972,27 @@ object PlayerController {
         }
         replaceQueue(queue + songs)
         exec { c -> c.addMediaItems(songs.map { it.toMediaItem() }) }
+    }
+
+    fun seekBy(deltaMs: Long) = exec { c -> c.seekTo((c.currentPosition + deltaMs).coerceAtLeast(0L)) }
+
+    /** Plays a generated sleep-sound loop on repeat. */
+    fun playSleepSounds(context: Context, file: java.io.File, name: String) {
+        val uri = Uri.fromFile(file)
+        val song = Song(
+            id = -1L, title = "Sleep sounds", artist = name, album = "TUNEX", albumId = 0L,
+            durationMs = 40_000L, uri = uri, folder = "Sleep sounds", dateAdded = 0L, fromAddedFolder = true,
+        )
+        connect(context)
+        replaceQueue(listOf(song))
+        queueName = "Sleep sounds"
+        currentIndex = 0
+        exec { c ->
+            c.setMediaItems(listOf(song.toMediaItem()))
+            c.repeatMode = Player.REPEAT_MODE_ONE
+            c.prepare()
+            c.play()
+        }
     }
 
     fun toggleShuffle() = exec { c -> c.shuffleModeEnabled = !c.shuffleModeEnabled }

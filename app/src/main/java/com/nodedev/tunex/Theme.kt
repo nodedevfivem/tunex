@@ -2,6 +2,16 @@ package com.nodedev.tunex
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -9,27 +19,94 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-object Tx {
-    val Bg = Color(0xFF05070B)
-    val Surface = Color(0xFF0D1420)
-    val Border = Color(0xFF1B2A3D)
-    val Cyan = Color(0xFF19C3FF)
-    val CyanDark = Color(0xFF0A3D8F)
-    val OnCyan = Color(0xFF03111A)
-    val Text = Color(0xFFEAF6FF)
-    val Muted = Color(0xFF8FA3B8)
+data class TxTheme(
+    val name: String,
+    val bg: Color,
+    val surface: Color,
+    val border: Color,
+    val accent: Color,
+    val accent2: Color,
+    val text: Color = Color(0xFFEAF6FF),
+    val muted: Color = Color(0xFF8FA3B8),
+    val light: Boolean = false,
+) {
+    val onAccent: Color get() = if (accent.luminance() > 0.45f) Color(0xFF03111A) else Color.White
 }
+
+object Themes {
+    val list = listOf(
+        TxTheme("Neon Blue", Color(0xFF05070B), Color(0xFF0D1420), Color(0xFF1B2A3D), Color(0xFF19C3FF), Color(0xFF0A3D8F)),
+        TxTheme("Crimson Pulse", Color(0xFF0A0507), Color(0xFF1A0D12), Color(0xFF3A1B24), Color(0xFFFF3B5C), Color(0xFF5C0A1C), muted = Color(0xFFB39AA2)),
+        TxTheme("Emerald Wave", Color(0xFF040A08), Color(0xFF0B1A15), Color(0xFF183A2E), Color(0xFF1EE3A0), Color(0xFF064A35), muted = Color(0xFF93B3A7)),
+        TxTheme("Violet Night", Color(0xFF07050C), Color(0xFF130D22), Color(0xFF2A1F45), Color(0xFFA47BFF), Color(0xFF2A1060), muted = Color(0xFFA99BC4)),
+        TxTheme("Sunset Gold", Color(0xFF0A0704), Color(0xFF1C140B), Color(0xFF3D2C16), Color(0xFFFFB020), Color(0xFF7A2E00), muted = Color(0xFFB8A58C)),
+        TxTheme("Pink Neon", Color(0xFF0B050A), Color(0xFF1E0D1B), Color(0xFF40193A), Color(0xFFFF4FC3), Color(0xFF3D0B5C), muted = Color(0xFFB79AB2)),
+        TxTheme(
+            "Arctic Light", Color(0xFFF2F6FA), Color(0xFFFFFFFF), Color(0xFFD6E0EA), Color(0xFF0A7FC2), Color(0xFF9FDCFF),
+            text = Color(0xFF0B1726), muted = Color(0xFF51637A), light = true,
+        ),
+    )
+    const val AUTO = "Album Art (auto)"
+    const val CUSTOM = "Custom"
+
+    /** Backgrounds offered in the custom theme maker. */
+    val customBackgrounds = listOf(
+        Triple("Black", Color(0xFF05070B), Color(0xFF0D1420)),
+        Triple("Midnight", Color(0xFF060A16), Color(0xFF101A30)),
+        Triple("Deep purple", Color(0xFF0A0614), Color(0xFF1A1030)),
+        Triple("Forest", Color(0xFF050B08), Color(0xFF0F1D17)),
+        Triple("Wine", Color(0xFF0E0507), Color(0xFF221016)),
+    )
+
+    /** Colour picked from the playing song's cover (Album Art theme). */
+    var autoAccent by mutableStateOf<Color?>(null)
+
+    val current: TxTheme
+        get() {
+            val name = TxSettings.theme
+            list.firstOrNull { it.name == name }?.let { return it }
+            val base = list[0]
+            return when (name) {
+                AUTO -> {
+                    val a = autoAccent ?: base.accent
+                    base.copy(name = AUTO, accent = a, accent2 = lerp(a, Color.Black, 0.65f), border = lerp(a, base.bg, 0.8f))
+                }
+                CUSTOM -> {
+                    val a = Color(TxSettings.customAccent)
+                    val bg = customBackgrounds.firstOrNull { it.first == TxSettings.customBackground } ?: customBackgrounds[0]
+                    base.copy(name = CUSTOM, bg = bg.second, surface = bg.third, accent = a, accent2 = lerp(a, Color.Black, 0.65f), border = lerp(a, bg.second, 0.8f))
+                }
+                else -> base
+            }
+        }
+}
+
+/** The app's colours. They follow the theme the user picked. */
+object Tx {
+    val Bg: Color get() = Themes.current.bg
+    val Surface: Color get() = Themes.current.surface
+    val Border: Color get() = Themes.current.border
+    val Cyan: Color get() = Themes.current.accent
+    val CyanDark: Color get() = Themes.current.accent2
+    val OnCyan: Color get() = Themes.current.onAccent
+    val Text: Color get() = Themes.current.text
+    val Muted: Color get() = Themes.current.muted
+}
+
+/** Neon glow that follows the "Glow effects" setting. */
+fun Modifier.glow(elevation: Dp, shape: Shape): Modifier =
+    if (TxSettings.glow) this.shadow(elevation, shape, ambientColor = Tx.Cyan, spotColor = Tx.Cyan) else this
 
 @Composable
 fun TunexTheme(content: @Composable () -> Unit) {
+    val t = Themes.current
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Tx.Cyan,
-            onPrimary = Tx.OnCyan,
-            background = Tx.Bg,
-            onBackground = Tx.Text,
-            surface = Tx.Surface,
-            onSurface = Tx.Text,
+        colorScheme = if (t.light) lightColorScheme(
+            primary = t.accent, onPrimary = t.onAccent, background = t.bg, onBackground = t.text,
+            surface = t.surface, onSurface = t.text, surfaceContainerLow = t.surface, surfaceContainer = t.surface,
+        ) else darkColorScheme(
+            primary = t.accent, onPrimary = t.onAccent, background = t.bg, onBackground = t.text,
+            surface = t.surface, onSurface = t.text, surfaceContainerLow = t.surface, surfaceContainer = t.surface,
         ),
         content = content,
     )

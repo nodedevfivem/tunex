@@ -382,6 +382,7 @@ fun SongActionsSheet(song: Song, playlistId: String?, onDismiss: () -> Unit) {
             }
             ActionRow(TxIcons.Edit, "Edit info & cover") { act { Nav.push(Route.EditTags(song.key)) } }
             ActionRow(TxIcons.Scissors, "Make ringtone") { act { Nav.push(Route.Cutter(song.key)) } }
+            ActionRow(TxIcons.Photo, "Make story clip") { act { Nav.push(Route.Clip(song.key)) } }
             ActionRow(TxIcons.Hide, "Hide this folder") {
                 act {
                     Store.setFolderHidden(song.folder, true)

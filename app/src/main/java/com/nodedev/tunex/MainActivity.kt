@@ -113,6 +113,13 @@ class MainActivity : FragmentActivity() {
         val openedFromFile = intent?.action == Intent.ACTION_VIEW
         setContent {
             TunexTheme {
+                val light = Themes.current.light
+                androidx.compose.runtime.SideEffect {
+                    val c = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    c.isAppearanceLightStatusBars = light
+                    c.isAppearanceLightNavigationBars = light
+                }
+                AutoAccentEffect()
                 var showIntro by remember { mutableStateOf(savedInstanceState == null && !openedFromFile) }
                 Crossfade(targetState = showIntro, animationSpec = tween(400), label = "intro") { intro ->
                     if (intro) IntroScreen(onDone = { showIntro = false }) else MainScreen()
@@ -142,10 +149,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AppVisibility.visible = true
         PlayerController.connect(this)
     }
 
     override fun onStop() {
+        AppVisibility.visible = false
         PlayerController.disconnect()
         super.onStop()
     }
@@ -163,6 +172,18 @@ sealed interface Route {
     data class EditTags(val key: String) : Route
     data class MemoryRoute(val key: String) : Route
     data class Cutter(val key: String) : Route
+    data class Clip(val key: String) : Route
+    data object Recap : Route
+    data object Badges : Route
+    data object Themes : Route
+    data object Videoke : Route
+    data object DrivingHub : Route
+    data object Driving : Route
+    data object Workout : Route
+    data object Audiobooks : Route
+    data object Alarms : Route
+    data object SleepSounds : Route
+    data object Backup : Route
 }
 
 object Nav {
@@ -222,6 +243,13 @@ fun MainScreen() {
     LaunchedEffect(granted, Nav.refresh) {
         if (granted) Library.reload(context)
     }
+    // Car connected: jump into Driving mode.
+    LaunchedEffect(CarState.openDriving) {
+        if (CarState.openDriving) {
+            CarState.openDriving = false
+            if (Nav.stack.lastOrNull() != Route.Driving) Nav.push(Route.Driving)
+        }
+    }
 
     BackHandler(enabled = Nav.stack.isNotEmpty() && !Nav.playerOpen) { Nav.pop() }
     BackHandler(enabled = Nav.stack.isEmpty() && Nav.tab != 0 && !Nav.playerOpen) { Nav.goTab(0) }
@@ -257,12 +285,16 @@ fun MainScreen() {
                         0 -> LibraryTab()
                         1 -> FavoritesTab()
                         2 -> PlaylistsTab()
-                        else -> SoundTab()
+                        3 -> SoundTab()
+                        else -> MoreTab()
                     }
                 }
             }
-            PlayerController.current?.let { MiniPlayer(it) { Nav.playerOpen = true } }
-            BottomBar()
+            val fullScreen = Nav.stack.lastOrNull() == Route.Driving
+            if (!fullScreen) {
+                PlayerController.current?.let { MiniPlayer(it) { Nav.playerOpen = true } }
+                BottomBar()
+            }
         }
 
         AnimatedVisibility(
@@ -288,6 +320,18 @@ private fun RouteScreen(route: Route) {
         is Route.EditTags -> EditTagsScreen(route.key)
         is Route.MemoryRoute -> MemoryScreen(route.key)
         is Route.Cutter -> CutterScreen(route.key)
+        is Route.Clip -> StoryClipScreen(route.key)
+        Route.Recap -> RecapScreen()
+        Route.Badges -> BadgesScreen()
+        Route.Themes -> ThemesScreen()
+        Route.Videoke -> VideokeScreen()
+        Route.DrivingHub -> DrivingHubScreen()
+        Route.Driving -> DrivingScreen()
+        Route.Workout -> WorkoutScreen()
+        Route.Audiobooks -> AudiobooksScreen()
+        Route.Alarms -> AlarmsScreen()
+        Route.SleepSounds -> SleepSoundsScreen()
+        Route.Backup -> BackupScreen()
     }
 }
 
@@ -305,6 +349,7 @@ private fun BottomBar() {
         BottomItem(TxIcons.Heart, "Favorites", Nav.tab == 1 && Nav.stack.isEmpty()) { Nav.goTab(1) }
         BottomItem(TxIcons.Queue, "Playlists", Nav.tab == 2 && Nav.stack.isEmpty()) { Nav.goTab(2) }
         BottomItem(TxIcons.Sliders, "Sound", Nav.tab == 3 && Nav.stack.isEmpty()) { Nav.goTab(3) }
+        BottomItem(TxIcons.More, "More", Nav.tab == 4 && Nav.stack.isEmpty()) { Nav.goTab(4) }
     }
 }
 
@@ -315,7 +360,7 @@ private fun BottomItem(icon: ImageVector, label: String, selected: Boolean, onCl
         Modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))

@@ -29,6 +29,16 @@ data class Memory(val note: String, val photo: String?, val date: Long)
 
 data class TagEdit(val title: String?, val artist: String?, val album: String?, val cover: String?)
 
+/** days: 1=Mon..7=Sun; empty = once. */
+data class Alarm(
+    val id: String,
+    val hour: Int,
+    val minute: Int,
+    val days: Set<Int>,
+    val songKey: String?,
+    val enabled: Boolean,
+)
+
 /**
  * Everything TUNEX remembers, saved as one file on the phone (no account, no internet).
  * Shared by the app screens and the music service (same process).
@@ -66,6 +76,30 @@ object Store {
 
     /** "2026-12" -> (song key -> ms). */
     var monthSongListen by mutableStateOf(mapOf<String, Map<String, Long>>())
+        private set
+
+    /** Where each long file (audiobook, podcast, mix) was left off. */
+    var resumePos by mutableStateOf(mapOf<String, Long>())
+        private set
+    /** Measured tempo per song (for Workout mode). 0 = couldn't measure. */
+    var bpm by mutableStateOf(mapOf<String, Int>())
+        private set
+    var alarms by mutableStateOf(listOf<Alarm>())
+        private set
+    /** Bluetooth names the user marked as "my car". */
+    var cars by mutableStateOf(setOf<String>())
+        private set
+    var videokeBest by mutableStateOf(0)
+        private set
+    var lastQueue by mutableStateOf(listOf<String>())
+        private set
+    var lastIndex by mutableStateOf(0)
+        private set
+    var lastPosition by mutableStateOf(0L)
+        private set
+    var alarmUsed by mutableStateOf(false)
+        private set
+    var clipsMade by mutableStateOf(0)
         private set
 
     /** Private playlists are shown only after PIN/fingerprint, until the app closes. */
@@ -115,6 +149,25 @@ object Store {
             monthSongListen = o.optJSONObject("monthSongListen")?.let { m ->
                 m.keys().asSequence().associateWith { k -> m.getJSONObject(k).longMap() }
             } ?: emptyMap()
+            resumePos = o.optJSONObject("resumePos").longMap()
+            bpm = o.optJSONObject("bpm").intMap()
+            alarms = o.optJSONArray("alarms").objects().map {
+                Alarm(
+                    id = it.getString("id"),
+                    hour = it.optInt("hour"),
+                    minute = it.optInt("minute"),
+                    days = it.optJSONArray("days").strings().mapNotNull { d -> d.toIntOrNull() }.toSet(),
+                    songKey = it.optString("song").ifBlank { null },
+                    enabled = it.optBoolean("enabled", true),
+                )
+            }
+            cars = o.optJSONArray("cars").strings().toSet()
+            videokeBest = o.optInt("videokeBest")
+            lastQueue = o.optJSONArray("lastQueue").strings()
+            lastIndex = o.optInt("lastIndex")
+            lastPosition = o.optLong("lastPosition")
+            alarmUsed = o.optBoolean("alarmUsed")
+            clipsMade = o.optInt("clipsMade")
         } catch (e: Exception) {
             // Damaged file: keep a copy and start fresh rather than crash.
             try {
@@ -176,6 +229,27 @@ object Store {
         o.put("monthSongListen", JSONObject().apply {
             monthSongListen.forEach { (m, songs) -> put(m, JSONObject(songs as Map<*, *>)) }
         })
+        o.put("resumePos", JSONObject(resumePos as Map<*, *>))
+        o.put("bpm", JSONObject(bpm as Map<*, *>))
+        o.put("alarms", JSONArray().apply {
+            alarms.forEach { a ->
+                put(JSONObject().apply {
+                    put("id", a.id)
+                    put("hour", a.hour)
+                    put("minute", a.minute)
+                    put("days", JSONArray(a.days.map { it.toString() }))
+                    put("song", a.songKey ?: "")
+                    put("enabled", a.enabled)
+                })
+            }
+        })
+        o.put("cars", JSONArray(cars.toList()))
+        o.put("videokeBest", videokeBest)
+        o.put("lastQueue", JSONArray(lastQueue))
+        o.put("lastIndex", lastIndex)
+        o.put("lastPosition", lastPosition)
+        o.put("alarmUsed", alarmUsed)
+        o.put("clipsMade", clipsMade)
         val text = o.toString()
         io.execute {
             try {
@@ -272,6 +346,64 @@ object Store {
     fun setEdit(key: String, edit: TagEdit?) {
         edits = if (edit == null || (edit.title == null && edit.artist == null && edit.album == null && edit.cover == null))
             edits - key else edits + (key to edit)
+        save()
+    }
+
+    // ---------------- playback memory ----------------
+
+    fun saveQueue(keys: List<String>, index: Int, position: Long) {
+        lastQueue = keys.take(2000)
+        lastIndex = index
+        lastPosition = position
+        save()
+    }
+
+    fun setResume(key: String, position: Long?) {
+        resumePos = if (position == null || position < 5000) resumePos - key else resumePos + (key to position)
+        save()
+    }
+
+    fun setBpm(values: Map<String, Int>) {
+        bpm = bpm + values
+        save()
+    }
+
+    fun setVideokeScore(score: Int) {
+        if (score > videokeBest) {
+            videokeBest = score
+            save()
+        }
+    }
+
+    fun addCar(name: String) {
+        cars = cars + name
+        save()
+    }
+
+    fun removeCar(name: String) {
+        cars = cars - name
+        save()
+    }
+
+    fun clipMade() {
+        clipsMade += 1
+        save()
+    }
+
+    // ---------------- alarms ----------------
+
+    fun saveAlarm(alarm: Alarm) {
+        alarms = if (alarms.any { it.id == alarm.id }) alarms.map { if (it.id == alarm.id) alarm else it } else alarms + alarm
+        save()
+    }
+
+    fun deleteAlarm(id: String) {
+        alarms = alarms.filterNot { it.id == id }
+        save()
+    }
+
+    fun markAlarmUsed() {
+        alarmUsed = true
         save()
     }
 
