@@ -11,6 +11,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -41,26 +42,29 @@ object Library {
     var raw by mutableStateOf<List<Song>?>(null)
         private set
 
-    val songs: List<Song>?
-        get() {
-            val r = raw ?: return null
-            val hidden = Store.hiddenFolders
-            val edits = Store.edits
-            return r.filter { it.folder !in hidden }.map { s ->
-                val e = edits[s.key] ?: return@map s
-                s.copy(
-                    title = e.title ?: s.title,
-                    artist = e.artist ?: s.artist,
-                    album = e.album ?: s.album,
-                )
-            }.sortedBy { it.title.lowercase() }
-        }
+    // Worked out once and reused until the songs, edits or hidden folders change.
+    private val songsState = derivedStateOf {
+        val r = raw ?: return@derivedStateOf null
+        val hidden = Store.hiddenFolders
+        val edits = Store.edits
+        r.filter { it.folder !in hidden }.map { s ->
+            val e = edits[s.key] ?: return@map s
+            s.copy(
+                title = e.title ?: s.title,
+                artist = e.artist ?: s.artist,
+                album = e.album ?: s.album,
+            )
+        }.sortedBy { it.title.lowercase() }
+    }
+    private val byKeyState = derivedStateOf { songsState.value?.associateBy { it.key } ?: emptyMap() }
+
+    val songs: List<Song>? get() = songsState.value
 
     /** Every folder, hidden ones included (for the folder manager). */
     val allFolders: List<Pair<String, Int>>
         get() = (raw ?: emptyList()).groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
 
-    fun byKey(key: String): Song? = songs?.firstOrNull { it.key == key }
+    fun byKey(key: String): Song? = byKeyState.value[key]
 
     suspend fun reload(context: Context) {
         val phone = loadSongs(context)
