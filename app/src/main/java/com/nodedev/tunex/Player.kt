@@ -94,6 +94,8 @@ object TxSettings {
         private set
     var lyricsFolder by mutableStateOf<String?>(null)
         private set
+    var autoLyrics by mutableStateOf(true)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -114,6 +116,12 @@ object TxSettings {
         bubble = p.getBoolean("bubble", false)
         carAuto = p.getBoolean("car_auto", true)
         lyricsFolder = p.getString("lyrics_folder", null)
+        autoLyrics = p.getBoolean("auto_lyrics", true)
+    }
+
+    fun changeAutoLyrics(on: Boolean) {
+        autoLyrics = on
+        prefs?.edit()?.putBoolean("auto_lyrics", on)?.apply()
     }
 
     fun changeLyricsFolder(uri: String?) {
@@ -284,6 +292,7 @@ class PlaybackService : MediaSessionService() {
         })
         AudioFx.attach(player.audioSessionId)
         SleepTimer.exo = player
+        ServicePlayer.player = player
         ticker.postDelayed(tick, TICK_MS)
         bubble = Bubble(this, player)
         AppVisibility.listener = { Handler(Looper.getMainLooper()).post { bubble?.refresh() } }
@@ -467,6 +476,7 @@ class PlaybackService : MediaSessionService() {
         ticker.removeCallbacks(tick)
         SleepTimer.cancel()
         SleepTimer.exo = null
+        ServicePlayer.player = null
         if (Build.VERSION.SDK_INT >= 23) {
             deviceCallback?.let { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(it) }
         }

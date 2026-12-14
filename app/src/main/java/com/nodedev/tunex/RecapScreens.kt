@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import java.io.File
+import kotlinx.coroutines.launch
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -76,6 +77,7 @@ private data class Tile(val title: String, val icon: ImageVector, val color: Col
 fun MoreTab() {
     val context = LocalContext.current
     val tiles = listOf(
+        Tile("Jam Mode", TxIcons.Queue, Color(0xFF1EE3A0), Route.Jam),
         Tile("TUNEX Recap", TxIcons.Bars, Color(0xFF19C3FF), Route.Recap),
         Tile("Badges", TxIcons.Heart, Color(0xFFFFB020), Route.Badges),
         Tile("Themes", TxIcons.Photo, Color(0xFFA47BFF), Route.Themes),
@@ -134,6 +136,31 @@ fun MoreTab() {
                         "Home-screen widget: long-press your home screen → Widgets → TUNEX.",
                         color = Tx.Muted, fontSize = 12.sp,
                     )
+                }
+            }
+            item(span = { GridItemSpan(2) }) {
+                Card {
+                    SettingLine(
+                        "Auto lyrics",
+                        "When a song has no lyrics and you're online, look them up (free LRCLIB) and keep them offline",
+                        TxSettings.autoLyrics,
+                    ) { TxSettings.changeAutoLyrics(it) }
+                }
+            }
+            item(span = { GridItemSpan(2) }) {
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                Card {
+                    Text("TUNEX ${Updates.currentVersion(context)}", color = Tx.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("by NODE Development", color = Tx.Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    if (Updates.latest != null) UpdateBanner()
+                    else SecondaryButton("Check for updates", TxIcons.Refresh) {
+                        if (!Online.isOnline(context)) toast(context, "Connect to the internet first")
+                        else scope.launch {
+                            Updates.dismissed = false
+                            if (!Updates.check(context, force = true)) toast(context, "You have the latest version")
+                        }
+                    }
                 }
             }
         }

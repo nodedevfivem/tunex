@@ -184,6 +184,7 @@ sealed interface Route {
     data object Alarms : Route
     data object SleepSounds : Route
     data object Backup : Route
+    data object Jam : Route
 }
 
 object Nav {
@@ -242,6 +243,13 @@ fun MainScreen() {
     }
     LaunchedEffect(granted, Nav.refresh) {
         if (granted) Library.reload(context)
+    }
+    // Once a day, see if a newer TUNEX is on GitHub (only with internet).
+    LaunchedEffect(Unit) {
+        try {
+            Updates.check(context)
+        } catch (_: Exception) {
+        }
     }
     // Car connected: jump into Driving mode.
     LaunchedEffect(CarState.openDriving) {
@@ -332,6 +340,7 @@ private fun RouteScreen(route: Route) {
         Route.Alarms -> AlarmsScreen()
         Route.SleepSounds -> SleepSoundsScreen()
         Route.Backup -> BackupScreen()
+        Route.Jam -> JamScreen()
     }
 }
 

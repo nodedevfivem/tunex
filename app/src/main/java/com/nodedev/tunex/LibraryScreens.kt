@@ -164,6 +164,7 @@ fun LibraryTab() {
                     MenuRow("Add folder", TxIcons.Plus) { menu = false; folderPicker.launch(null) }
                     MenuRow("Folders & hidden", TxIcons.Folder) { menu = false; Nav.push(Route.Folders) }
                     MenuRow("Duplicate cleaner", TxIcons.Copy) { menu = false; Nav.push(Route.Duplicates) }
+                    MenuRow("Find missing covers", TxIcons.Photo) { menu = false; CoverFinder.start(context) }
                     MenuRow("Refresh library", TxIcons.Refresh) { menu = false; Nav.refresh++ }
                 }
             }
@@ -182,6 +183,10 @@ fun LibraryTab() {
             )
         }
 
+        CoverFinderBar()
+        if (Updates.latest != null && !Updates.dismissed) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { UpdateBanner() }
+        }
         val all = Library.songs
         when {
             all == null -> LoadingBox()

@@ -291,6 +291,17 @@ fun EditTagsScreen(key: String) {
                     SecondaryButton("Choose cover", TxIcons.Photo) {
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton("Find cover online", TxIcons.Search) {
+                        if (!Online.isOnline(context)) toast(context, "Connect to the internet first")
+                        else scope.launch {
+                            val probe = original.copy(title = title, artist = artist)
+                            if (Online.fetchCover(context, probe)) {
+                                cover = Store.edits[key]?.cover
+                                toast(context, "Cover found")
+                            } else toast(context, "No cover found online")
+                        }
+                    }
                     if (cover != null) {
                         Spacer(Modifier.height(8.dp))
                         SecondaryButton("Use original cover") { cover = null }

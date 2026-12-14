@@ -527,6 +527,7 @@ private fun SettingsSheet(onDismiss: () -> Unit) {
         SheetTitle("More for this song")
         val song = PlayerController.current
         if (song != null) {
+            ActionRow(TxIcons.Queue, "Jam Mode (play on friends' phones)") { onDismiss(); Nav.push(Route.Jam) }
             ActionRow(TxIcons.Person, "Videoke mode") { onDismiss(); Nav.push(Route.Videoke) }
             ActionRow(TxIcons.Speed, "Driving mode") { onDismiss(); Nav.push(Route.Driving) }
             ActionRow(TxIcons.Sliders, "Equalizer") { onDismiss(); Nav.goTab(3) }

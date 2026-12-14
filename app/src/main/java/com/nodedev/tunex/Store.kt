@@ -272,7 +272,11 @@ object Store {
     fun monthKey(time: Long = System.currentTimeMillis()): String =
         SimpleDateFormat("yyyy-MM", Locale.US).format(Date(time))
 
+    /** Jam streams and sleep sounds aren't songs from your library. */
+    private fun countable(key: String) = !key.startsWith("http") && !key.startsWith("file:")
+
     fun recordPlay(key: String) {
+        if (!countable(key)) return
         playCounts = playCounts + (key to (playCounts[key] ?: 0) + 1)
         lastPlayed = lastPlayed + (key to System.currentTimeMillis())
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -281,6 +285,7 @@ object Store {
     }
 
     fun addListen(key: String, ms: Long) {
+        if (!countable(key)) return
         val m = monthKey()
         monthListen = monthListen + (m to (monthListen[m] ?: 0L) + ms)
         val songs = monthSongListen[m] ?: emptyMap()
@@ -359,6 +364,7 @@ object Store {
     }
 
     fun setResume(key: String, position: Long?) {
+        if (!countable(key)) return
         resumePos = if (position == null || position < 5000) resumePos - key else resumePos + (key to position)
         save()
     }

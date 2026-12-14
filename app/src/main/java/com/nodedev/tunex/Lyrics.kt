@@ -63,6 +63,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -277,8 +278,36 @@ fun LyricsView(song: Song, modifier: Modifier = Modifier) {
         }
     }
 
+    var searching by remember(song.key) { mutableStateOf(false) }
+    var triedOnline by remember(song.key) { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun findOnline(manual: Boolean) {
+        if (searching) return
+        if (!Online.isOnline(context)) {
+            if (manual) toast(context, "Connect to the internet to search for lyrics")
+            return
+        }
+        searching = true
+        triedOnline = true
+        scope.launch {
+            val ok = Online.fetchLyrics(context, song)
+            searching = false
+            if (!ok && manual) toast(context, "No lyrics found online for this song")
+        }
+    }
+    // Missing lyrics + internet: look them up once automatically.
+    LaunchedEffect(song.key, data == null) {
+        delay(1200)
+        if (data == null && TxSettings.autoLyrics && !triedOnline) findOnline(false)
+    }
     Box(modifier) {
-        if (data == null) {
+        if (data == null && searching) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                androidx.compose.material3.CircularProgressIndicator(color = Tx.Cyan)
+                Spacer(Modifier.height(10.dp))
+                Text("Looking for lyrics online…", color = Tx.Muted, fontSize = 14.sp)
+            }
+        } else if (data == null) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -293,6 +322,8 @@ fun LyricsView(song: Song, modifier: Modifier = Modifier) {
                     color = Tx.Muted, fontSize = 13.sp, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(14.dp))
+                PrimaryButton("Find lyrics online", TxIcons.Search) { findOnline(true) }
+                Spacer(Modifier.height(8.dp))
                 SecondaryButton("Choose .lrc file", TxIcons.Folder) { filePicker.launch(arrayOf("*/*")) }
                 Spacer(Modifier.height(8.dp))
                 SecondaryButton("Paste lyrics", TxIcons.Edit) { pasting = true }
