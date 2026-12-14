@@ -7,6 +7,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -388,8 +389,12 @@ object Jam {
 
     fun leave() {
         if (role == Role.Guest) {
-            ServicePlayer.player?.pause()
+            ServicePlayer.player?.let {
+                it.pause()
+                setRate(it, 1f)
+            }
         }
+        driftHistory.clear()
         guestJob?.cancel()
         guestJob = null
         if (role == Role.Guest) role = Role.None
@@ -408,6 +413,8 @@ object Jam {
         }
         if (key != currentKey) {
             currentKey = key
+            driftHistory.clear()
+            lastSeekAt = 0L
             val enc = URLEncoder.encode(key, "UTF-8")
             val song = Song(
                 id = -2L,
@@ -433,14 +440,60 @@ object Jam {
         }
         val hostNow = System.currentTimeMillis() + offset
         val expected = if (playing) j.getLong("position") + (hostNow - j.getLong("hostTime")) else j.getLong("position")
-        val drift = p.currentPosition - expected
-        guestDrift = drift
-        if (playing && !p.isPlaying) p.play()
-        if (!playing && p.isPlaying) p.pause()
-        if (abs(drift) > (if (playing) 120 else 500)) {
-            p.seekTo((expected + if (playing) 40 else 0).coerceAtLeast(0))
+        val now = SystemClock.elapsedRealtime()
+
+        if (!playing) {
+            if (p.isPlaying) p.pause()
+            setRate(p, 1f)
+            if (abs(p.currentPosition - expected) > 800 && now - lastSeekAt > 1500) {
+                p.seekTo(expected.coerceAtLeast(0))
+                lastSeekAt = now
+                driftHistory.clear()
+            }
+            guestStatus = "Paused by ${j.optString("host")}"
+            return
         }
-        guestStatus = if (abs(drift) <= 120) "In sync with ${j.optString("host")}" else "Syncing…"
+        if (!p.isPlaying) p.play()
+        // Right after a jump the position isn't reliable yet: let it settle.
+        if (now - lastSeekAt < 2500) {
+            guestStatus = "Syncing…"
+            return
+        }
+
+        // Smooth out Wi-Fi hiccups: use the middle of the last few readings.
+        driftHistory.addLast(p.currentPosition - expected)
+        while (driftHistory.size > 5) driftHistory.removeFirst()
+        val drift = driftHistory.sorted()[driftHistory.size / 2]
+        guestDrift = drift
+        val ad = abs(drift)
+
+        when {
+            // Way off (new song, long hiccup): jump once, a bit ahead to cover loading time.
+            ad > 1000 -> {
+                setRate(p, 1f)
+                p.seekTo((expected + 300).coerceAtLeast(0))
+                lastSeekAt = now
+                driftHistory.clear()
+            }
+            // Small gap: play a touch faster/slower until it closes — no cut in the sound.
+            ad > 40 || (rate != 1f && ad > 15) -> {
+                val step = if (ad > 300) 0.05f else 0.02f
+                setRate(p, if (drift > 0) 1f - step else 1f + step)
+            }
+            else -> setRate(p, 1f)
+        }
+        guestStatus = if (ad <= 60) "In sync with ${j.optString("host")}" else "Syncing…"
+    }
+
+    private val driftHistory = ArrayDeque<Long>()
+    private var lastSeekAt = 0L
+    private var rate = 1f
+
+    private fun setRate(p: Player, r: Float) {
+        if (r == rate) return
+        rate = r
+        // Pitch stays at 1, so speeding up/slowing down slightly isn't heard.
+        p.playbackParameters = androidx.media3.common.PlaybackParameters(r, 1f)
     }
 
     // ---------------- discovery ----------------
