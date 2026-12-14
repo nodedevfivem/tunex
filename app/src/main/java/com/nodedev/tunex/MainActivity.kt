@@ -13,7 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -96,13 +99,39 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        TxSettings.init(this)
         setContent {
             TunexTheme {
                 var showIntro by remember { mutableStateOf(savedInstanceState == null) }
                 Crossfade(targetState = showIntro, animationSpec = tween(400), label = "intro") { intro ->
-                    if (intro) IntroScreen(onDone = { showIntro = false }) else LibraryScreen()
+                    if (intro) IntroScreen(onDone = { showIntro = false }) else MainScreen()
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        PlayerController.connect(this)
+    }
+
+    override fun onStop() {
+        PlayerController.disconnect()
+        super.onStop()
+    }
+}
+
+@Composable
+fun MainScreen() {
+    var playerOpen by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        LibraryScreen(onOpenPlayer = { playerOpen = true })
+        AnimatedVisibility(
+            visible = playerOpen && PlayerController.current != null,
+            enter = slideInVertically(tween(300)) { it },
+            exit = slideOutVertically(tween(250)) { it },
+        ) {
+            NowPlayingScreen(onClose = { playerOpen = false })
         }
     }
 }
@@ -207,7 +236,7 @@ private fun audioPermission(): String =
     else Manifest.permission.READ_EXTERNAL_STORAGE
 
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(onOpenPlayer: () -> Unit) {
     val context = LocalContext.current
     val permission = audioPermission()
     fun hasPermission() =
@@ -300,11 +329,11 @@ fun LibraryScreen() {
                             it.album.contains(query, true)
                     }
                 }
-                SongList(filtered, total = list.size)
+                SongList(filtered, total = list.size, searching = query.isNotBlank())
             }
         }
 
-        PlayerController.current?.let { MiniPlayer(it) }
+        PlayerController.current?.let { MiniPlayer(it, onOpenPlayer) }
     }
 }
 
@@ -356,7 +385,7 @@ private fun Header(searching: Boolean, onSearchClick: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.SongList(songs: List<Song>, total: Int) {
+private fun ColumnScope.SongList(songs: List<Song>, total: Int, searching: Boolean) {
     val context = LocalContext.current
     Row(
         Modifier
@@ -365,7 +394,7 @@ private fun ColumnScope.SongList(songs: List<Song>, total: Int) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
-            onClick = { PlayerController.playList(context, songs.shuffled(), 0) },
+            onClick = { PlayerController.playList(context, songs.shuffled(), 0, "Shuffle") },
             enabled = songs.isNotEmpty(),
             colors = ButtonDefaults.buttonColors(containerColor = Tx.Cyan, contentColor = Tx.OnCyan),
             contentPadding = PaddingValues(horizontal = 18.dp),
@@ -392,7 +421,7 @@ private fun ColumnScope.SongList(songs: List<Song>, total: Int) {
     ) {
         itemsIndexed(songs, key = { _, s -> s.id }) { index, song ->
             SongRow(song, isCurrent = song.id == currentId) {
-                PlayerController.playList(context, songs, index)
+                PlayerController.playList(context, songs, index, if (searching) "Search results" else "All songs")
             }
         }
     }
@@ -441,10 +470,10 @@ private val artPalettes = listOf(
 )
 
 @Composable
-fun AlbumArt(song: Song, size: Dp, corner: Dp) {
+fun AlbumArt(song: Song, size: Dp, corner: Dp, big: Boolean = false) {
     val context = LocalContext.current
-    val art by produceState(initialValue = ArtCache.cached(song.id), song.id) {
-        if (value == null) value = withContext(Dispatchers.IO) { ArtCache.load(context, song) }
+    val art by produceState(initialValue = ArtCache.cached(song.id, big), song.id, big) {
+        if (value == null) value = withContext(Dispatchers.IO) { ArtCache.load(context, song, big) }
     }
     val colors = artPalettes[(song.albumId % artPalettes.size).toInt().let { if (it < 0) -it else it }]
     Box(
@@ -469,7 +498,7 @@ fun AlbumArt(song: Song, size: Dp, corner: Dp) {
 }
 
 @Composable
-private fun MiniPlayer(song: Song) {
+private fun MiniPlayer(song: Song, onOpen: () -> Unit) {
     var progress by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(song.id) {
         while (true) {
@@ -485,6 +514,7 @@ private fun MiniPlayer(song: Song) {
             .clip(RoundedCornerShape(18.dp))
             .background(Tx.Surface)
             .border(BorderStroke(1.dp, Tx.Cyan), RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen)
     ) {
         Row(
             Modifier.padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 12.dp),
