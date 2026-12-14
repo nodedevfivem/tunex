@@ -61,9 +61,9 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
-private data class Mix(val title: String, val kind: String, val icon: ImageVector, val a: Color, val b: Color)
+data class Mix(val title: String, val kind: String, val icon: ImageVector, val a: Color, val b: Color)
 
-private val mixes = listOf(
+val smartMixes = listOf(
     Mix("Most played", "most", TxIcons.Heart, Color(0xFF19C3FF), Color(0xFF0A3D8F)),
     Mix("Recently played", "recent", TxIcons.Timer, Color(0xFF7B5CFF), Color(0xFF1A1040)),
     Mix("Recently added", "new", TxIcons.Plus, Color(0xFF14D2B8), Color(0xFF06382F)),
@@ -104,7 +104,7 @@ fun PlaylistsTab() {
                     modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
                 )
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(mixes) { m ->
+                    items(smartMixes) { m ->
                         Column(
                             Modifier
                                 .width(130.dp)

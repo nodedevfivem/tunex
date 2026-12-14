@@ -210,7 +210,7 @@ fun LibraryTab() {
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val names = listOf("Songs", "Albums", "Artists", "Folders")
+                    val names = listOf("Songs", "Favorites", "Albums", "Artists", "Folders")
                     items(names.size) { i ->
                         FilterChip(
                             selected = section == i,
@@ -225,8 +225,17 @@ fun LibraryTab() {
                         PlayShuffleRow(all, "All songs", "${all.size} songs · offline")
                         SongListView(all, "All songs", Modifier.weight(1f), alphabet = true)
                     }
-                    1 -> AlbumsGrid(all, Modifier.weight(1f))
-                    2 -> GroupList(
+                    1 -> {
+                        val favs = all.filter { Store.isFavorite(it.key) }
+                        if (favs.isEmpty()) {
+                            CenterMessage("No favorites yet", "Tap the heart on the player, or choose Favorite in a song's ⋮ menu.")
+                        } else {
+                            PlayShuffleRow(favs, "Favorites", "${favs.size} songs")
+                            SongListView(favs, "Favorites", Modifier.weight(1f), alphabet = true)
+                        }
+                    }
+                    2 -> AlbumsGrid(all, Modifier.weight(1f))
+                    3 -> GroupList(
                         groups = all.groupBy { it.artist }.toList().sortedBy { it.first.lowercase() },
                         icon = TxIcons.Person,
                         kind = "artist",

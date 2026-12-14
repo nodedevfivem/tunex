@@ -290,8 +290,8 @@ fun MainScreen() {
 
                     Nav.stack.isNotEmpty() -> RouteScreen(Nav.stack.last())
                     else -> when (Nav.tab) {
-                        0 -> LibraryTab()
-                        1 -> FavoritesTab()
+                        0 -> HomeTab()
+                        1 -> LibraryTab()
                         2 -> PlaylistsTab()
                         3 -> SoundTab()
                         else -> MoreTab()
@@ -354,8 +354,8 @@ private fun BottomBar() {
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
-        BottomItem(TxIcons.Note, "Library", Nav.tab == 0 && Nav.stack.isEmpty()) { Nav.goTab(0) }
-        BottomItem(TxIcons.Heart, "Favorites", Nav.tab == 1 && Nav.stack.isEmpty()) { Nav.goTab(1) }
+        BottomItem(TxIcons.Home, "Home", Nav.tab == 0 && Nav.stack.isEmpty()) { Nav.goTab(0) }
+        BottomItem(TxIcons.Note, "Library", Nav.tab == 1 && Nav.stack.isEmpty()) { Nav.goTab(1) }
         BottomItem(TxIcons.Queue, "Playlists", Nav.tab == 2 && Nav.stack.isEmpty()) { Nav.goTab(2) }
         BottomItem(TxIcons.Sliders, "Sound", Nav.tab == 3 && Nav.stack.isEmpty()) { Nav.goTab(3) }
         BottomItem(TxIcons.More, "More", Nav.tab == 4 && Nav.stack.isEmpty()) { Nav.goTab(4) }

@@ -96,6 +96,9 @@ object TxSettings {
         private set
     var autoLyrics by mutableStateOf(true)
         private set
+    /** null = never asked; "" = skipped. */
+    var userName by mutableStateOf<String?>(null)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -117,6 +120,12 @@ object TxSettings {
         carAuto = p.getBoolean("car_auto", true)
         lyricsFolder = p.getString("lyrics_folder", null)
         autoLyrics = p.getBoolean("auto_lyrics", true)
+        userName = p.getString("user_name", null)
+    }
+
+    fun changeUserName(name: String) {
+        userName = name
+        prefs?.edit()?.putString("user_name", name)?.apply()
     }
 
     fun changeAutoLyrics(on: Boolean) {
@@ -982,6 +991,17 @@ object PlayerController {
         }
         replaceQueue(queue + songs)
         exec { c -> c.addMediaItems(songs.map { it.toMediaItem() }) }
+    }
+
+    /** Plays the queue from the last session, from where it stopped. */
+    fun resumeLast(context: Context) {
+        val songs = Store.lastQueue.mapNotNull { Library.byKey(it) }
+        if (songs.isEmpty()) return
+        val currentKey = Store.lastQueue.getOrNull(Store.lastIndex)
+        val start = songs.indexOfFirst { it.key == currentKey }.coerceAtLeast(0)
+        val pos = Store.lastPosition
+        playList(context, songs, start, "Where you left off")
+        exec { c -> c.seekTo(start, pos) }
     }
 
     fun seekBy(deltaMs: Long) = exec { c -> c.seekTo((c.currentPosition + deltaMs).coerceAtLeast(0L)) }
