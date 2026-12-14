@@ -282,11 +282,11 @@ object BpmAnalyzer {
                 if (batch.size >= 15) {
                     val copy = HashMap(batch)
                     batch.clear()
-                    withContext(Dispatchers.Main) { Store.setBpm(copy) }
+                    withContext(Dispatchers.Main) { Store.addBpm(copy) }
                 }
             }
             withContext(Dispatchers.Main) {
-                if (batch.isNotEmpty()) Store.setBpm(batch)
+                if (batch.isNotEmpty()) Store.addBpm(batch)
                 running = false
             }
         }

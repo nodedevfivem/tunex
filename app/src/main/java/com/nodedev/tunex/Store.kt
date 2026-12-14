@@ -363,7 +363,7 @@ object Store {
         save()
     }
 
-    fun setBpm(values: Map<String, Int>) {
+    fun addBpm(values: Map<String, Int>) {
         bpm = bpm + values
         save()
     }
