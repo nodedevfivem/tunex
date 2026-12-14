@@ -66,6 +66,16 @@ object TxSettings {
         private set
     var visualizer by mutableStateOf(true)
         private set
+    var eqOn by mutableStateOf(false)
+        private set
+    var eqPreset by mutableStateOf("Normal")
+        private set
+    /** Band levels in dB, one per band (usually 5). */
+    var eqBands by mutableStateOf(listOf<Float>())
+        private set
+    /** 0..1000 */
+    var bass by mutableIntStateOf(0)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -74,6 +84,28 @@ object TxSettings {
         leveler = p.getBoolean("leveler", false)
         autoResume = p.getBoolean("auto_resume", true)
         visualizer = p.getBoolean("visualizer", true)
+        eqOn = p.getBoolean("eq_on", false)
+        eqPreset = p.getString("eq_preset", "Normal") ?: "Normal"
+        eqBands = (p.getString("eq_bands", "") ?: "").split(",").mapNotNull { it.toFloatOrNull() }
+        bass = p.getInt("bass", 0)
+    }
+
+    fun changeEq(on: Boolean = eqOn, preset: String = eqPreset, bands: List<Float> = eqBands) {
+        eqOn = on
+        eqPreset = preset
+        eqBands = bands
+        prefs?.edit()
+            ?.putBoolean("eq_on", on)
+            ?.putString("eq_preset", preset)
+            ?.putString("eq_bands", bands.joinToString(","))
+            ?.apply()
+        AudioFx.applyEq()
+    }
+
+    fun changeBass(value: Int) {
+        bass = value.coerceIn(0, 1000)
+        prefs?.edit()?.putInt("bass", bass)?.apply()
+        AudioFx.applyEq()
     }
 
     fun changeLeveler(on: Boolean) {
@@ -106,7 +138,7 @@ fun Song.toMediaItem(): MediaItem =
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(Uri.parse("tunexart://song/$id"))
+                .setArtworkUri(Uri.parse("tunexart://art").buildUpon().appendQueryParameter("k", key).build())
                 .build()
         )
         .build()
@@ -114,6 +146,8 @@ fun Song.toMediaItem(): MediaItem =
 // =====================================================================
 // The background music service (keeps playing with the app closed)
 // =====================================================================
+
+private const val TICK_MS = 15_000L
 
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -123,6 +157,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         TxSettings.init(this)
+        Store.init(this)
 
         val player = ExoPlayer.Builder(this, TunexRenderersFactory(this))
             .setAudioAttributes(
@@ -140,6 +175,13 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 resumeOnReconnect =
                     !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    SleepTimer.finishedEndOfSong()
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mediaItem?.mediaId?.let { Store.recordPlay(it) }
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -156,6 +198,8 @@ class PlaybackService : MediaSessionService() {
             }
         })
         AudioFx.attach(player.audioSessionId)
+        SleepTimer.exo = player
+        ticker.postDelayed(tick, TICK_MS)
 
         val openApp = PendingIntent.getActivity(
             this, 0,
@@ -196,6 +240,18 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // Count listening time for TUNEX Recap.
+    private val ticker = Handler(Looper.getMainLooper())
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            val p = session?.player
+            if (p != null && p.isPlaying) {
+                p.currentMediaItem?.mediaId?.let { Store.addListen(it, TICK_MS) }
+            }
+            ticker.postDelayed(this, TICK_MS)
+        }
+    }
+
     private fun isHeadphones(type: Int): Boolean {
         val types = mutableListOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET,
@@ -216,6 +272,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        ticker.removeCallbacks(tick)
+        SleepTimer.cancel()
+        SleepTimer.exo = null
         if (Build.VERSION.SDK_INT >= 23) {
             deviceCallback?.let { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(it) }
         }
@@ -240,17 +299,15 @@ class SongArtLoader(private val context: Context) : BitmapLoader {
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
         if (uri.scheme != "tunexart") return fallback.loadBitmap(uri)
-        val id = uri.lastPathSegment?.toLongOrNull()
+        val key = uri.getQueryParameter("k")
             ?: return Futures.immediateFailedFuture(IllegalArgumentException("bad art uri"))
         return executor.submit(java.util.concurrent.Callable<Bitmap> {
-            val songUri = android.content.ContentUris.withAppendedId(
-                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id
+            val song = Library.raw?.firstOrNull { it.key == key } ?: Song(
+                id = 0L, title = "", artist = "", album = "", albumId = 0L, durationMs = 0L,
+                uri = Uri.parse(key), folder = "", dateAdded = 0L,
+                fromAddedFolder = !key.startsWith("content://media"),
             )
-            if (Build.VERSION.SDK_INT >= 29) {
-                context.contentResolver.loadThumbnail(songUri, Size(512, 512), null)
-            } else {
-                throw IllegalStateException("no art")
-            }
+            loadArtBitmap(context, song, 512) ?: throw IllegalStateException("no art")
         })
     }
 }
@@ -279,11 +336,49 @@ object AudioFx {
 
     val levelerSupported: Boolean get() = Build.VERSION.SDK_INT >= 28
 
+    private var eq: android.media.audiofx.Equalizer? = null
+    private var bassBoost: android.media.audiofx.BassBoost? = null
+
+    /** What this phone's equalizer offers (filled once music has played). */
+    var bandFreqs by mutableStateOf(listOf<Int>())
+        private set
+    var bandRange by mutableStateOf(-1500 to 1500)
+        private set
+
     fun attach(id: Int) {
         if (id == sessionId) return
         release()
         sessionId = id
         apply()
+        applyEq()
+    }
+
+    fun applyEq() {
+        if (sessionId == 0 || sessionId == C.AUDIO_SESSION_ID_UNSET) return
+        try {
+            val e = eq ?: android.media.audiofx.Equalizer(0, sessionId).also { created ->
+                eq = created
+                bandFreqs = (0 until created.numberOfBands).map { created.getCenterFreq(it.toShort()) / 1000 }
+                val r = created.bandLevelRange
+                bandRange = r[0].toInt() to r[1].toInt()
+            }
+            val bands = TxSettings.eqBands
+            for (i in 0 until e.numberOfBands) {
+                val db = bands.getOrNull(i) ?: 0f
+                val mb = (db * 100).toInt().coerceIn(bandRange.first, bandRange.second)
+                e.setBandLevel(i.toShort(), mb.toShort())
+            }
+            e.enabled = TxSettings.eqOn
+        } catch (ex: Exception) {
+            eq = null
+        }
+        try {
+            val b = bassBoost ?: android.media.audiofx.BassBoost(0, sessionId).also { bassBoost = it }
+            if (b.strengthSupported) b.setStrength(TxSettings.bass.toShort())
+            b.enabled = TxSettings.eqOn && TxSettings.bass > 0
+        } catch (ex: Exception) {
+            bassBoost = null
+        }
     }
 
     fun apply() {
@@ -301,6 +396,13 @@ object AudioFx {
     }
 
     fun release() {
+        try {
+            eq?.release()
+            bassBoost?.release()
+        } catch (_: Exception) {
+        }
+        eq = null
+        bassBoost = null
         if (levelerSupported) {
             try {
                 (dynamics as? DynamicsProcessing)?.release()
@@ -336,6 +438,63 @@ object AudioFx {
             DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -2f, 0f)
         )
         return DynamicsProcessing(0, session, config)
+    }
+}
+
+// =====================================================================
+// Sleep timer (runs in the music service, works with the app closed)
+// =====================================================================
+
+object SleepTimer {
+    var exo: ExoPlayer? = null
+    var endsAt by mutableStateOf(0L)
+        private set
+    var endOfSong by mutableStateOf(false)
+        private set
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val fadeStep = object : Runnable {
+        override fun run() {
+            val p = exo ?: return
+            val left = endsAt - System.currentTimeMillis()
+            if (left <= 0) {
+                p.pause()
+                p.volume = 1f
+                endsAt = 0L
+                return
+            }
+            // Fade out over the last 15 seconds.
+            p.volume = if (left < 15_000) (left / 15_000f).coerceIn(0.05f, 1f) else 1f
+            handler.postDelayed(this, if (left < 15_000) 250 else minOf(left - 15_000, 30_000L).coerceAtLeast(250))
+        }
+    }
+
+    val active: Boolean get() = endsAt > 0L || endOfSong
+
+    fun start(minutes: Int) {
+        cancel()
+        endsAt = System.currentTimeMillis() + minutes * 60_000L
+        handler.post(fadeStep)
+    }
+
+    fun startEndOfSong() {
+        cancel()
+        endOfSong = true
+        exo?.pauseAtEndOfMediaItems = true
+    }
+
+    fun finishedEndOfSong() {
+        if (endOfSong) cancel()
+    }
+
+    fun cancel() {
+        handler.removeCallbacks(fadeStep)
+        exo?.volume = 1f
+        endsAt = 0L
+        if (endOfSong) {
+            exo?.pauseAtEndOfMediaItems = false
+            endOfSong = false
+        }
     }
 }
 
@@ -597,6 +756,30 @@ object PlayerController {
                 }
             }
         }
+    }
+
+    fun playNext(context: Context, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (queue.isEmpty()) {
+            playList(context, songs, 0, "Queue")
+            return
+        }
+        val at = (currentIndex + 1).coerceIn(0, queue.size)
+        replaceQueue(queue.take(at) + songs + queue.drop(at))
+        exec { c ->
+            val pos = if (c.mediaItemCount == 0) 0 else c.currentMediaItemIndex + 1
+            c.addMediaItems(pos.coerceAtMost(c.mediaItemCount), songs.map { it.toMediaItem() })
+        }
+    }
+
+    fun addToQueue(context: Context, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (queue.isEmpty()) {
+            playList(context, songs, 0, "Queue")
+            return
+        }
+        replaceQueue(queue + songs)
+        exec { c -> c.addMediaItems(songs.map { it.toMediaItem() }) }
     }
 
     fun toggleShuffle() = exec { c -> c.shuffleModeEnabled = !c.shuffleModeEnabled }

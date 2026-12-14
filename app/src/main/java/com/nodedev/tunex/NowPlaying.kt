@@ -72,11 +72,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private enum class Sheet { None, Queue, Speed, Settings }
+private enum class Sheet { None, Queue, Speed, Settings, Sleep }
 
 @Composable
 fun NowPlayingScreen(onClose: () -> Unit) {
     val song = PlayerController.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var sheet by remember { mutableStateOf(Sheet.None) }
     var locked by remember { mutableStateOf(false) }
 
@@ -141,14 +142,50 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
 
-            Text(
-                song?.title ?: "Nothing playing", color = Tx.Text, fontSize = 24.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                listOfNotNull(song?.artist, song?.album?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                color = Tx.Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        song?.title ?: "Nothing playing", color = Tx.Text, fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        listOfNotNull(song?.artist, song?.album?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        color = Tx.Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (song != null) {
+                    val fav = Store.isFavorite(song.key)
+                    IconButton(onClick = { Store.toggleFavorite(song.key) }, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            if (fav) TxIcons.Heart else TxIcons.HeartOutline,
+                            if (fav) "Remove from favorites" else "Add to favorites",
+                            tint = if (fav) Tx.Cyan else Tx.Text, modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            }
+            if (song != null) {
+                val memory = Store.memories[song.key]
+                val opened = song.folder == "Opened file"
+                if (memory != null || opened) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (memory != null) {
+                            SmallChip(TxIcons.Bookmark, memory.note.take(28).ifBlank { "Memory" }) {
+                                Nav.playerOpen = false
+                                Nav.push(Route.MemoryRoute(song.key))
+                            }
+                        }
+                        if (opened) {
+                            SmallChip(TxIcons.Save, "Save to my music") {
+                                if (saveToMusic(context, song)) {
+                                    toast(context, "Saved to Music/TUNEX")
+                                    Nav.refresh++
+                                } else toast(context, "Couldn't save this file")
+                            }
+                        }
+                    }
+                }
+            }
 
             SeekBar()
 
@@ -216,6 +253,12 @@ fun NowPlayingScreen(onClose: () -> Unit) {
                     else "%.2fx".format(PlayerController.speed),
                     highlighted = PlayerController.speed != 1f || PlayerController.pitch != 1f,
                 ) { sheet = Sheet.Speed }
+                ToolButton(
+                    TxIcons.Timer,
+                    if (SleepTimer.active) "On" else "Sleep",
+                    highlighted = SleepTimer.active,
+                ) { sheet = Sheet.Sleep }
+                ToolButton(TxIcons.Sliders, "EQ", highlighted = TxSettings.eqOn) { Nav.goTab(3) }
                 ToolButton(TxIcons.Lock, "Lock") { locked = true }
             }
         }
@@ -227,6 +270,7 @@ fun NowPlayingScreen(onClose: () -> Unit) {
         Sheet.Queue -> QueueSheet { sheet = Sheet.None }
         Sheet.Speed -> SpeedSheet { sheet = Sheet.None }
         Sheet.Settings -> SettingsSheet { sheet = Sheet.None }
+        Sheet.Sleep -> TxSheet({ sheet = Sheet.None }) { SleepTimerCard() }
         Sheet.None -> {}
     }
 }
@@ -249,7 +293,7 @@ private fun ToolButton(icon: ImageVector, label: String, highlighted: Boolean = 
         Modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(22.dp))
@@ -566,5 +610,22 @@ private fun PocketLock(onUnlock: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Text("Press and hold to unlock", color = Tx.Muted, fontSize = 14.sp)
         }
+    }
+}
+
+@Composable
+private fun SmallChip(icon: ImageVector, text: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Tx.Surface)
+            .border(1.dp, Tx.Border, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Tx.Cyan, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = Tx.Text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
