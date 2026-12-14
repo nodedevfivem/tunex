@@ -324,7 +324,7 @@ object AudioFx {
         config.setMbcBandAllChannelsTo(
             0,
             DynamicsProcessing.MbcBand(
-                true, true, 20000f, // in use, enabled, covers all frequencies
+                true, 20000f, // enabled, covers all frequencies
                 5f, 120f, // attack, release (ms)
                 3f, -26f, 6f, // ratio, threshold (dB), knee
                 -90f, 1f, // noise gate off
