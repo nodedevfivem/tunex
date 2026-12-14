@@ -76,18 +76,18 @@ object TxSettings {
         visualizer = p.getBoolean("visualizer", true)
     }
 
-    fun setLeveler(on: Boolean) {
+    fun changeLeveler(on: Boolean) {
         leveler = on
         prefs?.edit()?.putBoolean("leveler", on)?.apply()
         AudioFx.apply()
     }
 
-    fun setAutoResume(on: Boolean) {
+    fun changeAutoResume(on: Boolean) {
         autoResume = on
         prefs?.edit()?.putBoolean("auto_resume", on)?.apply()
     }
 
-    fun setVisualizer(on: Boolean) {
+    fun changeVisualizer(on: Boolean) {
         visualizer = on
         prefs?.edit()?.putBoolean("visualizer", on)?.apply()
     }
@@ -543,7 +543,7 @@ object PlayerController {
         pitch = p.playbackParameters.pitch
     }
 
-    private fun setQueue(songs: List<Song>) {
+    private fun replaceQueue(songs: List<Song>) {
         queue = songs
         indexByUri = songs.withIndex().associate { (i, s) -> s.uri.toString() to i }
     }
@@ -552,7 +552,7 @@ object PlayerController {
         if (songs.isEmpty()) return
         connect(context)
         val start = startIndex.coerceIn(0, songs.size - 1)
-        setQueue(songs)
+        replaceQueue(songs)
         queueName = name
         currentIndex = start
         exec { c ->
@@ -588,7 +588,7 @@ object PlayerController {
     fun removeAt(index: Int) {
         val song = queue.getOrNull(index) ?: return
         val target = song.uri.toString()
-        setQueue(queue.filterIndexed { i, _ -> i != index })
+        replaceQueue(queue.filterIndexed { i, _ -> i != index })
         exec { c ->
             for (i in 0 until c.mediaItemCount) {
                 if (c.getMediaItemAt(i).mediaId == target) {

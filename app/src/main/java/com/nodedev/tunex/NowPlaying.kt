@@ -470,19 +470,19 @@ private fun SettingsSheet(onDismiss: () -> Unit) {
             "Visualizer",
             "Neon bars that move with the music",
             TxSettings.visualizer,
-        ) { TxSettings.setVisualizer(it) }
+        ) { TxSettings.changeVisualizer(it) }
         if (AudioFx.levelerSupported) {
             SettingRow(
                 "Volume leveler",
                 "Plays loud and quiet songs at a similar volume",
                 TxSettings.leveler,
-            ) { TxSettings.setLeveler(it) }
+            ) { TxSettings.changeLeveler(it) }
         }
         SettingRow(
             "Resume with headphones",
             "Music pauses when headphones disconnect and continues when they're back",
             TxSettings.autoResume,
-        ) { TxSettings.setAutoResume(it) }
+        ) { TxSettings.changeAutoResume(it) }
     }
 }
 
