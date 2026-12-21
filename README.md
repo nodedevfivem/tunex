@@ -2,7 +2,7 @@
 
 Offline music player for Android by **NODE Development**. Plays the songs on your phone — no internet needed.
 
-Download the APK from [Releases](https://github.com/nodedevfivem/tunex/releases).
+Download: **[TUNEX.apk](https://github.com/nodedevfivem/tunex/releases/latest/download/TUNEX.apk)** (always the newest version) · [all releases](https://github.com/nodedevfivem/tunex/releases)
 
 ## Features
 - **Player:** background play, lock-screen & notification controls, queue, shuffle/repeat, speed & pitch, neon visualizer, volume leveler, pocket lock, smart headphones.
